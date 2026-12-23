@@ -1,0 +1,9 @@
+Date,Time,Time Zone,Category,Item,Qty,Gross Sales,Discounts,Net Sales,Tax,Tip,Total Collected,Source,Card Brand,Fees,Net Total,Location,Dining Option,Payment ID,Transaction ID,Event Type,Deposit ID,Deposit Date
+12/01/2026,09:15:00,CST,Food,Sandwich,1,20.00,0.00,20.00,1.60,3.00,24.60,Card,Visa,-0.74,23.86,Downtown,Dine In,PAY1001,TXN-PAY1001,Payment,DEP-1,12/02/2026
+12/01/2026,10:02:00,CST,Food,Salad,1,15.00,-1.50,13.50,1.08,2.00,16.58,Card,Mastercard,-0.53,16.05,Downtown,Dine In,PAY1002,TXN-PAY1002,Payment,DEP-1,12/02/2026
+12/02/2026,11:40:00,CST,Drink,Coffee,2,10.00,0.00,10.00,0.80,0.00,10.80,Cash,,0.00,10.80,Downtown,Dine In,PAY1003,TXN-PAY1003,Payment,DEP-1,12/03/2026
+12/03/2026,12:05:00,CST,Food,Burger,1,25.00,0.00,25.00,2.00,4.00,31.00,Card,Visa,-0.91,30.09,Downtown,Dine In,PAY1004,TXN-PAY1004,Payment,DEP-2,12/04/2026
+12/04/2026,08:05:00,CST,Food,Burger,1,-25.00,0.00,-25.00,-2.00,-4.00,-31.00,Card,Visa,0.91,-30.09,Downtown,Dine In,PAY1005,TXN-PAY1005,Refund,DEP-2,12/05/2026
+12/05/2026,13:30:00,CST,Drink,Tea,1,8.00,0.00,8.00,0.64,1.00,9.64,Card,Amex,-0.35,9.29,Downtown,Dine In,PAY1006,TXN-PAY1006,Payment,DEP-2,12/06/2026
+12/06/2026,14:22:00,CST,Food,Pasta,1,30.00,-3.00,27.00,2.16,5.00,34.16,Card,Visa,-0.99,33.17,Uptown,Dine In,PAY1007,TXN-PAY1007,Payment,DEP-3,12/07/2026
+12/07/2026,15:10:00,CST,Food,Soup,1,12.00,0.00,12.00,0.96,0.00,12.96,Cash,,0.00,12.96,Uptown,Dine In,PAY1008,TXN-PAY1008,Payment,DEP-3,12/08/2026

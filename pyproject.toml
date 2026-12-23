@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "square-payment-doctor"
+version = "1.0.0"
+description = "Offline auditor for a Square transactions CSV: net sales, total collected and net total that do not follow from gross, discounts, tax, tip and fees, duplicate payment ids, refunds matching no sale, fee rate outliers, cash rows carrying card fees and deposit batches that will not match the bank line"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+square-payment-doctor = "square_payment_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["square_payment_doctor"]
