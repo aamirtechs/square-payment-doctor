@@ -136,6 +136,7 @@ cat transactions.csv | python3 square_payment_doctor.py -
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `transactions_file` | required | Transactions export path, or `-` for stdin |
+| `--statement BANK.csv` | off | Match positive deposit totals to bank credits |
 | `--format text\|json\|csv` | `text` | Report format; csv is one finding per row |
 | `--json` | off | Shortcut for `--format json` |
 | `--check` | off | CI gate: exit 1 when any error is found |
@@ -154,6 +155,35 @@ Exit codes: 0 clean at the fail level, 1 findings at
 or above the fail level, 2 file or usage error
 (missing file, or no gross sales column, so the file
 is not a transactions export).
+
+### Match deposits to a bank statement
+
+```bash
+python3 square_payment_doctor.py examples/clean.csv --statement examples/statement-missing.csv
+```
+
+This example flags `DEP-2` for a missing credit of `9.29`.
+The unrelated transfer for that amount does not count.
+
+Use one currency and a UTF-8 statement covering the
+deposit dates plus three days on either side. Supply a
+date (e.g. `Posting Date` or `Date`) and a signed
+`Amount` or positive `Credit Amount` column. With a
+`Description`, `Memo` or similar column, only credits
+labelled `Square`, `SquareUp` or `SQ *` in any of these
+columns are considered. Without one, filter the file to
+Square first. The report uses
+statement line numbers and omits bank memos.
+
+A credit must equal the batch net exactly and fall within
+three calendar days of any recorded date for that deposit.
+Each line can cover only one batch. Equal amounts in
+overlapping windows can have several valid pairings.
+Check the original records before deciding which payment
+a credit represents. Zero and negative totals need no
+credit. Missing credits, unexplained credits and batches
+without the required data produce warnings. Use
+`--strict` to fail on warnings.
 
 ## Example
 
@@ -396,7 +426,7 @@ periods over time, not a grade.
 python3 -m unittest discover -s tests
 ```
 
-157 tests, zero dependencies. Examples live in
+165 tests, zero dependencies. Examples live in
 `examples/` and are covered by the test suite, so the
 numbers in this README cannot drift silently.
 
