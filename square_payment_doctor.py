@@ -70,7 +70,7 @@ import io
 import json
 import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
@@ -1107,6 +1107,143 @@ def _sum_field(rows, field):
                 if row[field] is not None), ZERO)
 
 
+def read_statement(path):
+    """Read positive Square credits, keeping memos out of reports."""
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as handle:
+            delimiter = detect_delimiter(handle.readline())
+            handle.seek(0)
+            reader = csv.reader(handle, delimiter=delimiter, strict=True)
+            header = [normalize_header(c) for c in next(reader, [])]
+
+            def column(*aliases):
+                for name in aliases:
+                    if name in header:
+                        return header.index(name)
+                return None
+
+            date = column("posting date", "posted date", "date posted",
+                          "posted", "booking date", "date",
+                          "transaction date", "value date", "deposit date")
+            amount = column("amount", "transaction amount",
+                            "credit amount", "credit", "credits",
+                            "deposit", "deposits", "money in")
+            memos = [i for i, name in enumerate(header)
+                     if name in ("description", "transaction description",
+                                 "memo", "payee", "details", "narrative")]
+            if date is None or amount is None:
+                raise ValueError("statement needs date and amount columns")
+
+            credits = {}
+            for row in reader:
+                if not any(c.strip() for c in row):
+                    continue
+                line = reader.line_num
+                if len(row) != len(header):
+                    raise ValueError("wrong field count on statement "
+                                     "line %d" % line)
+                if memos and not any(re.search(
+                        r"\bsquare(?:up)?\b|\bsq\s*\*", row[i], re.I)
+                        for i in memos):
+                    continue
+                value, ok = parse_money(row[amount])
+                if value is None and header[amount] in (
+                        "amount", "transaction amount"):
+                    ok = False
+                if value is not None:
+                    try:
+                        ok = value == value.quantize(CENT)
+                    except InvalidOperation:
+                        ok = False
+                if not ok:
+                    raise ValueError("invalid statement amount on "
+                                     "line %d" % line)
+                if value is None or value <= ZERO:
+                    continue
+                when = parse_timestamp(row[date])
+                if when is None:
+                    raise ValueError("invalid statement date on "
+                                     "line %d" % line)
+                credits[line] = (value, when.date())
+            return credits
+    except (OSError, csv.Error, UnicodeError) as exc:
+        raise ValueError("cannot read statement: %s" % exc) from exc
+
+
+def _match_credit(deposit, windows, free, used):
+    """Find a free credit, moving earlier matches if necessary."""
+    pending = [deposit]
+    previous = {deposit: None}
+    seen = set()
+    for batch in pending:
+        for key in windows[batch]:
+            if key in seen:
+                continue
+            seen.add(key)
+            if free[key]:
+                line = free[key].popleft()
+                # Walk back to the new batch, giving displaced
+                # batches an alternative before reusing a line.
+                while True:
+                    used[key][batch] = line
+                    if batch == deposit:
+                        return True
+                    parent, key = previous[batch]
+                    line = used[key].pop(batch)
+                    batch = parent
+            for owner in used[key]:
+                if owner not in previous:
+                    previous[owner] = (batch, key)
+                    pending.append(owner)
+    return False
+
+
+def reconcile_statement(rows, credits):
+    """One-to-one match by exact net and a three-day calendar window."""
+    free = defaultdict(deque)
+    for line, (value, day) in credits.items():
+        free[value, day.toordinal()].append(line)
+
+    groups = defaultdict(list)
+    for row in rows:
+        if row["deposit_id"]:
+            groups[row["deposit_id"]].append(row)
+
+    findings = []
+    used = defaultdict(dict)
+    windows = {}
+
+    for deposit, group in sorted(groups.items()):
+        days = {r["deposit_when"].date().toordinal() for r in group
+                if r["deposit_when"] is not None}
+        total = _sum_field(group, "net_total")
+        if any(r["net_total"] is None for r in group) or (
+                total > ZERO and not days):
+            findings.append(Finding(
+                deposit, "unverifiable-deposit", "warning",
+                "need a deposit date and all net totals to check "
+                "the statement"))
+            continue
+        if total <= ZERO:
+            continue
+        windows[deposit] = sorted({
+            (total, day + offset) for day in days
+            for offset in range(-3, 4)
+            if (total, day + offset) in free})
+        if not _match_credit(deposit, windows, free, used):
+            findings.append(Finding(
+                deposit, "missing-bank-credit", "warning",
+                "no matching bank credit of %s within 3 days "
+                "of a deposit date" % money_text(total)))
+    for line in sorted(i for lines in free.values() for i in lines):
+        value, day = credits[line]
+        findings.append(Finding(
+            "statement line %d" % line, "unexplained-bank-credit",
+            "warning", "bank credit of %s on %s matches no "
+            "remaining deposit" % (money_text(value), day)))
+    return findings
+
+
 def summarize(rows, findings):
     """Return the summary counts and money totals."""
     errors = [item for item in findings
@@ -1484,6 +1621,10 @@ def build_parser():
                         help="transactions export to audit, "
                         "or - to read from stdin")
     parser.add_argument(
+        "--statement", metavar="BANK.csv",
+        help="match deposit net totals to bank credits "
+        "within three days of a deposit date")
+    parser.add_argument(
         "--format", choices=["text", "json", "csv"],
         default="text",
         help="report format; csv is one finding per row "
@@ -1576,6 +1717,9 @@ def main(argv=None):
     try:
         rows, findings = parse_transactions(
             args.transactions_file, as_of)
+        if args.statement is not None:
+            findings.extend(reconcile_statement(
+                rows, read_statement(args.statement)))
     except ValueError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2

@@ -1037,6 +1037,113 @@ class CliTests(unittest.TestCase):
         self.addCleanup(os.unlink, handle.name)
         return handle.name
 
+    def test_statement_match_stays_quiet(self):
+        path = os.path.join(EXAMPLES, "clean.csv")
+        bank = self.write_tmp(
+            "Posted_Date;Credit Amount;Description;Memo\n"
+            "12/03/2026;50,71;Transfer;Square Inc\n"
+            "12/04/2026;;Square debit;Debit\n"
+            "12/06/2026;9,29;SQUAREUP;Batch\n"
+            "12/11/2026;46,13;SQ * Deposit;\n")
+        args = [path, "--strict", "--as-of", "2026-12-23"]
+        baseline = self.run_cli(args)
+        self.assertEqual(baseline[0], 0)
+        self.assertEqual(self.run_cli(
+            args + ["--statement", bank]), baseline)
+
+    def test_statement_missing_credit(self):
+        code, out, _ = self.run_cli([
+            os.path.join(EXAMPLES, "clean.csv"), "--strict",
+            "--as-of", "2026-12-23",
+            "--statement", os.path.join(
+                EXAMPLES, "statement-missing.csv"), "--json"])
+        self.assertEqual(code, 1)
+        report = json.loads(out)
+        self.assertEqual(report["summary"]["warnings"], 1)
+        item, = report["findings"]
+        self.assertEqual(item["code"], "missing-bank-credit")
+        self.assertEqual(item["subject"], "DEP-2")
+        self.assertIn("9.29", item["message"])
+
+    def test_statement_extra_credit_and_debit(self):
+        bank = self.write_tmp(
+            "Date,Description,Amount\n"
+            "2026-12-03,Square Inc,50.71\n"
+            "2026-12-06,Square Inc,9.29\n"
+            "2026-12-08,Square Inc,46.13\n"
+            "2026-12-08,Square Inc,-46.13\n"
+            "2026-12-08,Square private memo,46.13\n")
+        code, out, _ = self.run_cli([
+            os.path.join(EXAMPLES, "clean.csv"),
+            "--as-of", "2026-12-23",
+            "--statement", bank, "--format", "csv"])
+        self.assertEqual(code, 0)
+        item, = csv.DictReader(io.StringIO(out))
+        self.assertEqual(item["code"], "unexplained-bank-credit")
+        self.assertIn("46.13", item["message"])
+        self.assertIn("2026-12-08", item["message"])
+        self.assertNotIn("private memo", out)
+
+    def test_statement_never_reuses_a_credit(self):
+        a = sale("A")
+        b = sale("B", time="11:00:00", **{"Deposit ID": "DEP-2"})
+        bank = self.write_tmp(
+            "Date,Amount\n2026-12-07,%s\n" % a["Net Total"])
+        _, out, _ = self.run_cli(
+            ["-", "--as-of", "2026-12-23",
+             "--statement", bank, "--json"], make_text([a, b]))
+        item, = json.loads(out)["findings"]
+        self.assertEqual(item["code"], "missing-bank-credit")
+
+    def test_statement_overlapping_date_windows(self):
+        a = sale("A", **{"Deposit Date": "12/10/2026"})
+        b = sale("B", time="11:00:00", **{"Deposit ID": "DEP-2"})
+        # A can move to the 13th. Only the 7th works for B.
+        bank = self.write_tmp(
+            "Date,Amount\n2026-12-07,%s\n2026-12-13,%s\n"
+            % (a["Net Total"], b["Net Total"]))
+        _, out, _ = self.run_cli(
+            ["-", "--as-of", "2026-12-23",
+             "--statement", bank, "--json"], make_text([a, b]))
+        self.assertEqual(json.loads(out)["findings"], [])
+
+    def test_statement_outside_window_or_wrong_amount(self):
+        row = sale()
+        for date, amount in [("12/11/2026", row["Net Total"]),
+                             ("12/07/2026", "0.01")]:
+            with self.subTest(date=date):
+                bank = self.write_tmp(
+                    "Date,Amount\n%s,%s\n" % (date, amount))
+                _, out, _ = self.run_cli(
+                    ["-", "--as-of", "2026-12-23",
+                     "--statement", bank], make_text([row]))
+                self.assertIn("missing-bank-credit", out)
+                self.assertIn("unexplained-bank-credit", out)
+
+    def test_statement_incomplete_or_nonpositive_deposits(self):
+        for amount, date, expected in [
+                ("0", "", []), ("-12.50", "12/07/2026", []),
+                ("12.50", "", ["unverifiable-deposit"]),
+                ("", "12/07/2026", ["unverifiable-deposit"])]:
+            with self.subTest(amount=amount, date=date):
+                rows, _, _ = audit_rows([
+                    sale(**{"Net Total": amount, "Deposit Date": date})])
+                self.assertEqual(codes(
+                    doctor.reconcile_statement(rows, {})), expected)
+
+    def test_statement_bad_input(self):
+        for text in ("Date,Balance\n", "Date,Amount\nbad,3\n",
+                     "Date,Amount\n12/08/2026,\n",
+                     "Date,Amount\n12/08/2026,0.001\n",
+                     "Date,Amount\n12/08/2026,1e400\n",
+                     "Date,Amount\n12/08/2026,n/a\n"):
+            with self.subTest(text=text):
+                code, out, err = self.run_cli([
+                    os.path.join(EXAMPLES, "clean.csv"),
+                    "--statement", self.write_tmp(text)])
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("statement", err)
+
     def test_clean_exit_zero(self):
         path = self.write_tmp(make_text([sale()]))
         code, out, _ = self.run_cli([path, "--as-of",
